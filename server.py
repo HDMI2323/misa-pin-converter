@@ -110,7 +110,7 @@ def _public_address(host):
 
 
 def fetch(url, limit, allow):
-    """GET url following redirects by hand; every hop must pass `allow`. Returns bytes."""
+    """GET url following redirects by hand; every hop must pass `allow`. Returns (bytes, final url)."""
     for _ in range(MAX_REDIRECTS + 1):
         if not allow(url):
             raise Fail(400, "link is not an allowed pinterest/pinimg https link")
@@ -137,7 +137,7 @@ def fetch(url, limit, allow):
                 buf += chunk
                 if len(buf) > limit:
                     raise Fail(413, "source is too large")
-            return bytes(buf)
+            return bytes(buf), url
     raise Fail(502, "too many redirects")
 
 
@@ -158,6 +158,28 @@ def pick_mp4(html):
                 return i
         return 3
     return sorted(urls, key=rank)[0]
+
+
+def pin_id(url):
+    m = re.search(r"/pin/(\d{6,})", url)
+    return m.group(1) if m else None
+
+
+def find_mp4(url):
+    """Pinterest serves a different, often video-less, page to some datacenter addresses. So the pin page is
+    tried first, and if it has no video the small public pin-info endpoint (same data, tiny JSON) is used."""
+    page, final = fetch(url, PAGE_MAX, page_url_ok)
+    try:
+        return pick_mp4(page.decode("utf-8", "replace"))
+    except Fail as e:
+        if e.code != 404:
+            raise
+        pid = pin_id(url) or pin_id(final)
+        if not pid:
+            raise
+    api = "https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=" + pid
+    info, _ = fetch(api, PAGE_MAX, page_url_ok)
+    return pick_mp4(info.decode("utf-8", "replace"))
 
 
 def cache_key(url):
@@ -206,9 +228,8 @@ def convert(url):
                     raise Fail(400, "mp4 links must be on pinimg.com")
                 mp4_url = url
             else:
-                html = fetch(url, PAGE_MAX, page_url_ok).decode("utf-8", "replace")
-                mp4_url = pick_mp4(html)
-            video = fetch(mp4_url, MP4_MAX, media_url_ok)
+                mp4_url = find_mp4(url)
+            video, _ = fetch(mp4_url, MP4_MAX, media_url_ok)
             with tempfile.TemporaryDirectory(prefix="pinconv_") as tmp:
                 src = os.path.join(tmp, "in.mp4")
                 with open(src, "wb") as f:
