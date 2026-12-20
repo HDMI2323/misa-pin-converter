@@ -1,0 +1,16 @@
+services:
+  pinconv:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      RATE_PER_MIN: "10"
+      MAX_JOBS: "2"
+      CACHE_MAX_MB: "2048"
+      TRUST_PROXY: "1"   # set to 0 if clients reach the container directly, with no proxy in front
+    volumes:
+      - pinconv-data:/data
+
+volumes:
+  pinconv-data:
